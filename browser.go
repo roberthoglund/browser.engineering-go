@@ -7,7 +7,8 @@ import (
 )
 
 func main() {
-	url := url.New("http://example.org")
-	fmt.Printf("%+v\n", url)
-	url.Request()
+	u := url.New("http://example.org")
+	body := u.Request()
+	url.PrintHeaders(u.ResponseHeaders)
+	fmt.Println(body)
 }
