@@ -3,6 +3,7 @@ package url
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 
 type URL struct {
 	Scheme          string
+	Port            string
 	Host            string
 	Path            string
 	ResponseHeaders map[string]string
@@ -27,16 +29,27 @@ func New(url string) *URL {
 	if !strings.Contains(rest, "/") {
 		rest = rest + "/"
 	}
+	scheme := parts[0]
+	port := "80"
+	if scheme == "https" {
+		port = "443"
+	}
 	host, path, _ := strings.Cut(rest, "/")
-	instance := &URL{Scheme: parts[0], Host: host, Path: "/" + path, ResponseHeaders: make(map[string]string)}
+	instance := &URL{Scheme: scheme, Port: port, Host: host, Path: "/" + path, ResponseHeaders: make(map[string]string)}
 	return instance
 }
 
 func (u *URL) Request() string {
-	url := net.JoinHostPort(u.Host, "80")
-	conn, err := net.Dial("tcp", url)
+	address := net.JoinHostPort(u.Host, u.Port)
+	var conn net.Conn
+	var err error
+	if u.Scheme == "http" {
+		conn, err = net.Dial("tcp", address)
+	} else {
+		conn, err = tls.Dial("tcp", address, nil)
+	}
 	if err != nil {
-		log.Fatalf("error connecting to %s: %s", url, err)
+		log.Fatalf("error connecting to %s: %s", address, err)
 	}
 	defer func() {
 		if err := conn.Close(); err != nil {
