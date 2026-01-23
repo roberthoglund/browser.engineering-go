@@ -17,6 +17,8 @@ type URL struct {
 	Port            string
 	Host            string
 	Path            string
+	ProxyHost       string
+	ProxyPort       string
 	ResponseHeaders map[string]string
 }
 
@@ -35,12 +37,28 @@ func New(url string) *URL {
 		port = "443"
 	}
 	host, path, _ := strings.Cut(rest, "/")
-	instance := &URL{Scheme: scheme, Port: port, Host: host, Path: "/" + path, ResponseHeaders: make(map[string]string)}
+	proxyHost, proxyPort := getProxyForScheme(scheme)
+	instance := &URL{Scheme: scheme, Port: port, Host: host, Path: "/" + path, ProxyHost: proxyHost, ProxyPort: proxyPort, ResponseHeaders: make(map[string]string)}
 	return instance
 }
 
 func (u *URL) Request() string {
-	address := net.JoinHostPort(u.Host, u.Port)
+	var dialHost, dialPort string
+	var requestLine string
+
+	if u.ProxyHost != "" {
+		dialHost = u.ProxyHost
+		dialPort = u.ProxyPort
+		requestLine = fmt.Sprintf("GET %s://%s%s HTTP/1.0", u.Scheme, u.Host, u.Path)
+	} else {
+		dialHost = u.Host
+		dialPort = u.Port
+		requestLine = fmt.Sprintf("GET %s HTTP/1.0", u.Path)
+	}
+
+	fmt.Fprintf(os.Stderr, "host=%s, port=%s\n", dialHost, dialPort)
+
+	address := net.JoinHostPort(dialHost, dialPort)
 	var conn net.Conn
 	var err error
 	if u.Scheme == "http" {
@@ -58,7 +76,7 @@ func (u *URL) Request() string {
 	}()
 
 	lines := []string{
-		fmt.Sprintf("GET %s HTTP/1.0", u.Path),
+		requestLine,
 		fmt.Sprintf("Host: %s", u.Host),
 		"",
 		"",
@@ -128,4 +146,33 @@ func PrintHeaders(headers map[string]string) {
 	for key, value := range headers {
 		fmt.Printf("[%s] -> %q\n", key, value)
 	}
+}
+
+func getProxyForScheme(scheme string) (host, port string) {
+	var proxyURL string
+
+	if scheme == "http" {
+		proxyURL = os.Getenv("HTTP_PROXY")
+		if proxyURL == "" {
+			proxyURL = os.Getenv("http_proxy")
+		}
+	}
+
+	if proxyURL == "" {
+		return "", ""
+	}
+
+	// Strip scheme prefix (e.g., "http://")
+	if idx := strings.Index(proxyURL, "://"); idx != -1 {
+		proxyURL = proxyURL[idx+3:]
+	}
+
+	i := strings.LastIndex(proxyURL, ":")
+
+	if i == -1 {
+		fmt.Fprintf(os.Stderr, "Unknown %s proxy: %s\n", scheme, proxyURL)
+		return "", ""
+	}
+
+	return proxyURL[:i], proxyURL[i+1:]
 }
