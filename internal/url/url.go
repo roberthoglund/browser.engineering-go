@@ -6,7 +6,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -25,8 +25,10 @@ type URL struct {
 func New(url string) *URL {
 	parts := strings.Split(url, "://")
 	if len(parts) != 2 {
-		panic(fmt.Sprintf("expected a url with a :// but got %s", url))
+		slog.Error("invalid url format", "url", url, "expected_separator", "://")
+		os.Exit(1)
 	}
+
 	rest := parts[1]
 	if !strings.Contains(rest, "/") {
 		rest = rest + "/"
@@ -49,14 +51,13 @@ func (u *URL) Request() string {
 	if u.ProxyHost != "" {
 		dialHost = u.ProxyHost
 		dialPort = u.ProxyPort
+		slog.Debug("using proxy", "host", dialHost, "port", dialPort)
 		requestLine = fmt.Sprintf("GET %s://%s%s HTTP/1.0", u.Scheme, u.Host, u.Path)
 	} else {
 		dialHost = u.Host
 		dialPort = u.Port
 		requestLine = fmt.Sprintf("GET %s HTTP/1.0", u.Path)
 	}
-
-	fmt.Fprintf(os.Stderr, "host=%s, port=%s\n", dialHost, dialPort)
 
 	address := net.JoinHostPort(dialHost, dialPort)
 	var conn net.Conn
@@ -67,11 +68,12 @@ func (u *URL) Request() string {
 		conn, err = tls.Dial("tcp", address, nil)
 	}
 	if err != nil {
-		log.Fatalf("error connecting to %s: %s", address, err)
+		slog.Error("connection error", "address", address, "error", err)
+		os.Exit(1)
 	}
 	defer func() {
 		if err := conn.Close(); err != nil {
-			fmt.Printf("failed to close connection: %v\n", err)
+			slog.Error("failed to close connection", "error", err)
 		}
 	}()
 
@@ -82,33 +84,36 @@ func (u *URL) Request() string {
 		"",
 	}
 	request := strings.Join(lines, "\r\n")
-	// fmt.Printf("'%s'\n", request)
 	_, err = fmt.Fprint(conn, request)
 	if err != nil {
-		log.Fatalf("error when sending request: %v\n", err)
+		slog.Error("error when sending request", "error", err)
+		os.Exit(1)
 	}
 
 	reader := bufio.NewReader(conn)
 	line, err := readLine(reader)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("could not read from connection", "error", err)
+		os.Exit(1)
 	}
 
 	statusline := strings.Split(line, " ")
 	if len(statusline) < 3 {
-		log.Fatalf("unexpected statusline: %s", statusline)
+		slog.Error("unexpected statusline", "statusline", statusline)
+		os.Exit(1)
 	}
 
-	// version := statusline[0]
-	// status := statusline[1]
-	// explanation := statusline[2]
-	// fmt.Printf("version=%s, status=%s, explanation=%s\n", version, status, explanation)
+	version := statusline[0]
+	status := statusline[1]
+	explanation := statusline[2]
+	slog.Debug("received statusline", "version", version, "status", status, "explanation", explanation)
 
 	// Read headers
 	for {
 		line, err = readLine(reader)
 		if err != nil {
-			log.Fatal(err)
+			slog.Error("Could not read headers", "error", err)
+			os.Exit(1)
 		}
 
 		if line == "" {
@@ -117,7 +122,7 @@ func (u *URL) Request() string {
 
 		parts := strings.SplitN(line, ":", 2)
 		if len(parts) < 2 {
-			fmt.Fprintf(os.Stderr, "invalid header '%s'", line)
+			slog.Error("invalid header", "header", line)
 			continue
 		}
 
@@ -128,7 +133,8 @@ func (u *URL) Request() string {
 
 	bodyBytes, err := io.ReadAll(reader)
 	if err != nil {
-		log.Fatal(err)
+		slog.Error("could not read body", "error", err)
+		os.Exit(1)
 	}
 	body := string(bodyBytes)
 	return body
@@ -170,7 +176,7 @@ func getProxyForScheme(scheme string) (host, port string) {
 	i := strings.LastIndex(proxyURL, ":")
 
 	if i == -1 {
-		fmt.Fprintf(os.Stderr, "Unknown %s proxy: %s\n", scheme, proxyURL)
+		slog.Error("unknown proxy", "scheme", scheme, "proxy", proxyURL)
 		return "", ""
 	}
 

@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/roberthoglund/browser.engineering-go/internal/url"
 )
@@ -23,8 +24,26 @@ func show(body string) {
 }
 
 func main() {
+	programLevel := new(slog.LevelVar)
+	envLevel := strings.ToUpper(os.Getenv("LOG_LEVEL"))
+	switch envLevel {
+	case "DEBUG":
+		programLevel.Set(slog.LevelDebug)
+	case "WARN":
+		programLevel.Set(slog.LevelWarn)
+	case "ERROR":
+		programLevel.Set(slog.LevelError)
+	default:
+		programLevel.Set(slog.LevelInfo)
+	}
+
+	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: programLevel})
+	logger := slog.New(handler)
+	slog.SetDefault(logger)
+
 	if len(os.Args) < 2 {
-		log.Fatal("Missing url to load.")
+		slog.Error("Missing url to load.")
+		os.Exit(1)
 	}
 
 	u := url.New(os.Args[1])
